@@ -125,8 +125,10 @@ export default function SubmitPostPage() {
       if (c?.name) map.set(c.name.toLowerCase(), c);
     }
     for (const c of communities) {
-      if (c?.name && !map.has(c.name.toLowerCase())) {
-        map.set(c.name.toLowerCase(), c);
+      if (c?.name) {
+        // Session entries omit flairs. Keep their order and merge the full community.
+        const key = c.name.toLowerCase();
+        map.set(key, { ...map.get(key), ...c });
       }
     }
     if (routeCommunityName && !map.has(routeCommunityName.toLowerCase())) {
