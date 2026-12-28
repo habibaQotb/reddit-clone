@@ -38,3 +38,9 @@ tmp/
 
 # tools
 .tools/
+
+.vercel/
+.env.*
+!.env.example
+playwright-report/
+test-results/

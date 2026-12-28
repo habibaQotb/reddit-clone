@@ -1,10 +1,10 @@
-# Anti Reddit Clone
+# Threadit
 
-A full-stack **MERN** Reddit Clone pairing modern Shreddit Light/Dark UI fidelity with **MongoDB ACID transactions**, **in-memory JWT + HttpOnly refresh cookie rotation**, **GridFS image storage**, **multi-provider AI with offline extractive fallback**, **1:1 & Group Socket.IO Chat**, **live notifications**, **community moderation tools**, and **self-contained `MongoMemoryReplSet` tests**.
+[Live demo](https://threadit-zeta.vercel.app) · [API health](https://threadit-zeta.vercel.app/api/health) · [Swagger UI](https://threadit-zeta.vercel.app/api-docs/)
 
-![Database Schema](./docs/database-schema.svg)
+Browse the feed, open a post to read replies, or explore a community without signing in. After an idle period, the first request can take a few seconds while the API connects to MongoDB.
 
----
+Threadit is a Reddit-style discussion platform built with MongoDB, Express, React and Node.js. Members can vote, join communities, chat and summarize long threads. When no AI provider is configured, the app extracts key sentences locally.
 
 ## Feature Highlights
 - **Hardened Auth**: 15-minute in-memory HS256 access token + 7-day `HttpOnly` refresh cookie rotation with `refreshTokenVersion` revocation (**zero JWT in `localStorage`**).
@@ -19,6 +19,21 @@ A full-stack **MERN** Reddit Clone pairing modern Shreddit Light/Dark UI fidelit
 
 ---
 
+## Screenshots
+
+<details>
+<summary>View six screenshots from the previous release</summary>
+
+| Feed + AI summary | Nested comments + reply |
+| --- | --- |
+| ![Feed with AI summary](docs/screenshots/feed.png) | ![Post with nested comments](docs/screenshots/post-comments.png) |
+| **Realtime chat (two contexts)** | **Moderator AI rule check** |
+| ![Chat drawer](docs/screenshots/chat.png) | ![Moderator tools](docs/screenshots/moderator.png) |
+| **Dark mode** | **Mobile (390×844)** |
+| ![Dark mode feed](docs/screenshots/dark-mode.png) | ![Mobile feed](docs/screenshots/mobile.png) |
+
+</details>
+
 ## Quick Start
 
 ### 1. Configure Environment
@@ -29,15 +44,18 @@ Key variables (see [`.env.example`](./.env.example)): `MONGODB_URI`, `JWT_SECRET
 
 See [OAuth setup](docs/oauth.md) to enable Google, Apple, or GitHub on the login and signup forms.
 
-### 2. Optional Local MongoDB Replica Set
+### 2. Start MongoDB locally or configure Atlas
+
+The example uses the local replica set below. For Atlas, replace `MONGODB_URI` and skip Docker.
 ```powershell
 docker compose up -d
 ```
 
 ### 3. Install, Seed & Run
 ```powershell
-npm.cmd --prefix server install
-npm.cmd --prefix client install
+npm.cmd ci
+npm.cmd --prefix server ci
+npm.cmd --prefix client ci
 npm.cmd run seed
 npm.cmd run dev
 ```
@@ -47,7 +65,9 @@ npm.cmd run dev
 
 ---
 
-## Demo Credentials (Password: `Password123!`)
+## Local demo accounts
+
+After seeding a local database, sign in with the password `Password123!`.
 | Username | Email | Highlights |
 | :--- | :--- | :--- |
 | `demo_user` | `demo@antireddit.dev` | Mod of `r/memes`, saved posts, unread DM & **Core Builders** group chat, bell notifications |
@@ -71,10 +91,13 @@ npm.cmd run dev
 
 ---
 
-## Deliverables & Documentation
+## Architecture and documentation
+
+![Database schema](docs/database-schema.svg)
+
 - **OpenAPI 3.0.3 / Swagger**: [`server/docs/openapi.yaml`](./server/docs/openapi.yaml) (live at `/api-docs`)
 - **Postman Collection (v2.1)**: [`docs/reddit-clone.postman_collection.json`](./docs/reddit-clone.postman_collection.json)
 - **Database Schema (SVG + Mermaid)**: [`docs/database-schema.svg`](./docs/database-schema.svg) & [`docs/database-schema.md`](./docs/database-schema.md)
 - **Deployment Guide**: [`docs/DEPLOYMENT.md`](./docs/DEPLOYMENT.md) (`render.yaml`, `docker-compose.yml`, `client/vercel.json`)
-- **Oral Discussion Cheat Sheet**: [`docs/DISCUSSION_GUIDE.md`](./docs/DISCUSSION_GUIDE.md)
+- **Technical walkthrough**: [`docs/DISCUSSION_GUIDE.md`](./docs/DISCUSSION_GUIDE.md)
 - **Team Contributions Matrix**: [`docs/CONTRIBUTIONS.md`](./docs/CONTRIBUTIONS.md)
