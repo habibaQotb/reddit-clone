@@ -49,7 +49,7 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
     await page.getByRole('button', { name: /add rule/i }).click();
     await page.getByPlaceholder('Flair label (e.g. Discussion)').fill('Deep Dive');
     await page.getByRole('button', { name: /add flair/i }).click();
-    await page.getByRole('button', { name: /save settings/i }).click();
+    await page.getByRole('button', { name: 'Save Changes' }).click();
     await expect(page.getByText(/saved|updated/i).first()).toBeVisible();
 
     // Member searches, opens community, joins and leaves
@@ -59,7 +59,7 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
     await expect(page.getByText(`r/${commName}`)).toBeVisible();
     await page.getByRole('link', { name: new RegExp(`r/${commName}`, 'i') }).first().click();
     await expect(page).toHaveURL(new RegExp(`/r/${commName}$`));
-    await expect(page.getByText('Stay on topic')).toBeVisible();
+    await expect(page.getByRole('button', { name: /Stay on topic/ })).toBeVisible();
     await page.getByRole('button', { name: /^join$/i }).first().click();
     await expect(page.getByRole('button', { name: /^joined$/i }).first()).toBeVisible();
     await page.getByRole('button', { name: /^joined$/i }).first().click();
@@ -86,7 +86,7 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
     await page.getByRole('button', { name: /^post$/i }).click();
     await expect(page).toHaveURL(new RegExp(`/r/${commName}/posts/`));
     await expect(page.getByText(textTitle)).toBeVisible();
-    await expect(page.getByText('Showcase')).toBeVisible();
+    await expect(page.getByRole('article').getByText('Showcase')).toBeVisible();
 
     // Save post and verify it appears under Saved tab on /u/:username
     await page.getByRole('button', { name: /^save$/i }).first().click();
@@ -98,7 +98,7 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
     // Submit https:// link post
     const linkTitle = `Resource Link ${Date.now()}`;
     await page.goto(`/r/${commName}/submit`);
-    await page.getByRole('button', { name: /^link$/i }).click();
+    await page.getByRole('tab', { name: /^link$/i }).click();
     await page.getByPlaceholder('Title *').fill(linkTitle);
     await page.getByPlaceholder('https://example.com/article').fill('https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP');
     await page.getByRole('button', { name: /^post$/i }).click();
@@ -144,6 +144,7 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
     await expect(downBtn).toHaveAttribute('aria-pressed', 'false');
 
     // Create top-level comment
+    await page.getByText('Join the conversation', { exact: true }).first().click();
     const composer = page.locator('textarea').first();
     await composer.fill('Root comment for nesting check');
     await page.getByRole('button', { name: /^comment$/i }).first().click();
@@ -151,7 +152,7 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
 
     // Create nested reply
     await page.getByRole('button', { name: /^reply$/i }).first().click();
-    const replyBox = page.locator('textarea').nth(1);
+    const replyBox = page.locator('textarea').last();
     await replyBox.fill('Nested child reply preserved after delete');
     await page.getByRole('button', { name: /reply|comment/i }).last().click();
     await expect(page.getByText('Nested child reply preserved after delete')).toBeVisible();
@@ -192,8 +193,10 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
     await expect(aiRegion).toBeVisible();
     await expect(aiRegion.getByText(/local extractive|gemini|openai/i).first()).toBeVisible();
 
-    await aiRegion.getByRole('button', { name: /thread digest/i }).click();
-    await expect(aiRegion.getByText(/thread digest|discussion|comment/i).first()).toBeVisible();
+    const digest = page.waitForResponse((res) => res.url().endsWith('/summarize-thread') && res.ok());
+    await aiRegion.getByRole('tab', { name: /thread digest/i }).click();
+    await digest;
+    await expect(aiRegion.getByRole('listitem').first()).toBeVisible();
   });
 
   test('6. Moderation & Reports: report post, AI Mod-Assist, resolve & ban/unban blocking user', async ({ page, request }) => {
@@ -210,10 +213,11 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
     // File report via UI
     await loginViaUI(page, { identifier: target.user.username });
     await page.goto(`/r/${commName}/posts/${post.id}`);
-    await page.getByRole('button', { name: /report/i }).first().click();
+    await page.getByRole('button', { name: 'Post options' }).first().click();
+    await page.getByRole('menuitem', { name: 'Report' }).click();
     await page.getByPlaceholder('Share context that helps moderators evaluate this report...').fill('Self-test report for mod queue');
     await page.getByRole('button', { name: /submit report|report$/i }).last().click();
-    await expect(page.getByText(/report submitted|reported/i).first()).toBeVisible();
+    await expect(page.getByText(/report submitted/i).first()).toBeVisible();
 
     // Moderator opens /r/:name/mod, runs AI Mod-Assist, removes content & bans user
     await logoutViaUI(page);
@@ -222,12 +226,12 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
     await expect(page.getByText('Reported spam test free crypto click here')).toBeVisible();
     await page.getByRole('button', { name: /ai mod-assist|assist/i }).first().click();
     await expect(page.getByText(/advisory|suggested|confidence/i).first()).toBeVisible();
-    await page.getByRole('button', { name: /remove content|resolve/i }).first().click();
+    await page.getByRole('button', { name: 'Remove Content' }).first().click();
 
     await page.getByRole('tab', { name: /banned/i }).or(page.getByRole('button', { name: /banned/i })).first().click();
-    await page.getByPlaceholder('Username to ban').fill(target.user.username);
-    await page.getByRole('button', { name: /^ban/i }).click();
-    await expect(page.getByText(target.user.username)).toBeVisible();
+    await page.getByPlaceholder(/Search username to ban/i).fill(target.user.username);
+    await page.getByRole('button', { name: 'Ban User', exact: true }).click();
+    await expect(page.getByRole('listitem').filter({ hasText: target.user.username }).first()).toBeVisible();
 
     // Confirm banned user is rejected with 403 by API
     const blockedRes = await request.post(`${API_BASE}/communities/${commName}/posts`, {
@@ -238,7 +242,7 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
 
     // Unban user
     await page.getByRole('button', { name: /unban/i }).first().click();
-    await expect(page.getByText(/no banned users/i).first()).toBeVisible();
+    await expect(page.getByText(/no users are currently banned/i).first()).toBeVisible();
   });
 
   test('7. Real-Time 1:1 DM, Group Chat on /chat & Live Notifications Bell across 2 browser contexts', async ({ browser, request }) => {
@@ -257,30 +261,30 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
 
       // Alice opens /chat and starts a 1:1 DM with Bob
       await pageA.goto('/chat');
-      await pageA.getByRole('button', { name: 'New direct message' }).click();
+      await pageA.getByRole('button', { name: 'New direct message', exact: true }).click();
       await pageA.getByPlaceholder('Search users by username...').fill(bob.user.username);
-      await pageA.getByText(bob.user.username).first().click();
+      await pageA.getByRole('dialog').getByRole('button').filter({ hasText: bob.user.username }).click();
       await pageA.getByPlaceholder('Write a message...').fill('Live DM ping from Alice!');
       await pageA.getByRole('button', { name: 'Send message' }).click();
-      await expect(pageA.getByText('Live DM ping from Alice!')).toBeVisible();
+      await expect(pageA.getByText('Live DM ping from Alice!').first()).toBeVisible();
 
       // Bob sees live Notifications Bell badge & receives message on /chat
-      await expect(pageB.getByLabel('Unread')).toBeVisible();
+      await expect(pageB.getByRole('button', { name: 'Notifications' })).toHaveText('1');
       await pageB.goto('/chat');
-      await expect(pageB.getByText('Live DM ping from Alice!')).toBeVisible();
+      await expect(pageB.getByText('Live DM ping from Alice!').first()).toBeVisible();
 
       // Alice creates a Group Chat with Bob + Charlie
-      await pageA.getByRole('button', { name: 'New group chat' }).click();
+      await pageA.getByRole('button', { name: 'New group chat', exact: true }).click();
       await pageA.getByPlaceholder('Group name (optional)').fill('E2E Builders');
       await pageA.getByPlaceholder('Search users by username...').fill(bob.user.username);
-      await pageA.getByText(bob.user.username).first().click();
+      await pageA.getByRole('dialog').getByRole('button').filter({ hasText: bob.user.username }).click();
       await pageA.getByPlaceholder('Search users by username...').fill(charlie.user.username);
-      await pageA.getByText(charlie.user.username).first().click();
+      await pageA.getByRole('dialog').getByRole('button').filter({ hasText: charlie.user.username }).click();
       await pageA.getByRole('button', { name: /create group/i }).click();
       await pageA.getByPlaceholder('Write a message...').fill('Group hello live!');
       await pageA.getByRole('button', { name: 'Send message' }).click();
-      await expect(pageA.getByText('Group hello live!')).toBeVisible();
-      await expect(pageB.getByText('E2E Builders')).toBeVisible();
+      await expect(pageA.getByText('Group hello live!').first()).toBeVisible();
+      await expect(pageB.getByText('E2E Builders').first()).toBeVisible();
     } finally {
       await ctxAlice.close();
       await ctxBob.close();
@@ -293,15 +297,14 @@ test.describe('Anti Reddit Clone — Full Mutating E2E Suite', () => {
 
     await expect(page.getByRole('button', { name: 'Open navigation menu' })).toBeVisible();
     await page.getByRole('button', { name: 'Open navigation menu' }).click();
-    await expect(page.getByRole('navigation')).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary navigation' })).toBeVisible();
+    await page.getByRole('button', { name: 'Close navigation menu' }).click();
 
     const html = page.locator('html');
     const before = await html.getAttribute('data-theme');
     const toggle = page.getByRole('button', { name: /dark mode|light mode|theme/i }).first();
-    if (await toggle.isVisible()) {
-      await toggle.click();
-      await expect(html).not.toHaveAttribute('data-theme', before || '');
-    }
+    await toggle.click();
+    await expect(html).not.toHaveAttribute('data-theme', before || '');
   });
 });
 
