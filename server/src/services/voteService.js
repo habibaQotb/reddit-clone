@@ -1,124 +1,249 @@
-import mongoose from 'mongoose';
-import { Comment } from '../models/Comment.js';
-import { Post } from '../models/Post.js';
-import { User } from '../models/User.js';
-import { Vote } from '../models/Vote.js';
-import { ApiError, sleep } from '../utils/http.js';
+const mongoose = require('mongoose');
+const Vote = require('../models/Vote');
+const Post = require('../models/Post');
+const Comment = require('../models/Comment');
+const Community = require('../models/Community');
+const User = require('../models/User');
+const { computeHotScore } = require('../utils/hotScore');
+const { AppError } = require('../middleware/errorHandler');
 
-const TARGETS = {
-  post: { model: Post, karmaField: 'postKarma' },
-  comment: { model: Comment, karmaField: 'commentKarma' },
-};
+const MAX_TXN_RETRIES = 8;
+const VALID_TARGET_TYPES = new Set(['Post', 'Comment']);
+const VALID_VOTE_VALUES = new Set([-1, 0, 1]);
 
-const MAX_ATTEMPTS = 5;
+// An identical request is a no-op. Only an explicit zero removes a vote.
+function computeVoteTransition(prevValue, requestedValue) {
+  const prev = prevValue === 1 ? 1 : prevValue === -1 ? -1 : 0;
+  if (!VALID_VOTE_VALUES.has(requestedValue)) {
+    throw new AppError('Vote value must be -1, 0, or 1.', 400, 'INVALID_VOTE_VALUE');
+  }
 
-/**
- * Score delta for a vote transition. Mirrors the project's voting table:
- *   none→+1:+1   none→-1:-1   +1→+1 (toggle off):-1   -1→-1 (toggle off):+1
- *   +1→-1:-2     -1→+1:+2     any→0 (remove):-previous
- */
-export function voteDelta(previous, next) {
-  if (previous === next || next === 0) return -previous;
-  return next - previous;
+  const nextValue = requestedValue;
+  const delta = nextValue - prev;
+
+  let action = 'noop';
+  if (prev === 0 && nextValue !== 0) {
+    action = 'create';
+  } else if (prev !== 0 && nextValue === 0) {
+    action = 'delete';
+  } else if (prev !== nextValue) {
+    action = 'update';
+  }
+
+  return {
+    prevValue: prev,
+    nextValue,
+    delta,
+    action,
+  };
 }
 
-const isTransient = (error) =>
-  error?.code === 11000 ||
-  error?.code === 112 ||
-  error?.code === 244 ||
-  error?.hasErrorLabel?.('TransientTransactionError') ||
-  error?.errorLabels?.includes('TransientTransactionError');
+function hasErrorLabel(err, label) {
+  if (!err) {
+    return false;
+  }
+  if (typeof err.hasErrorLabel === 'function' && err.hasErrorLabel(label)) {
+    return true;
+  }
+  if (Array.isArray(err.errorLabels) && err.errorLabels.includes(label)) {
+    return true;
+  }
+  return false;
+}
 
-/**
- * Concurrency-safe vote mutation.
- *
- * - Unique index (userId, targetId, targetType) makes duplicate active votes impossible.
- * - The vote write + target score $inc + author karma $inc happen in ONE ACID transaction,
- *   so a crash can never leave the score out of sync with the votes collection.
- * - WriteConflict / DuplicateKey are retried with jittered backoff; withTransaction also
- *   retries TransientTransactionError itself.
- */
-export async function castVote({ userId, targetId, targetType, value }) {
-  const target = TARGETS[targetType];
-  if (!target) throw new ApiError(400, 'Invalid vote target type');
-  if (![1, -1, 0].includes(value)) throw new ApiError(400, 'Vote value must be 1, -1 or 0');
+function isRetryableVoteError(err) {
+  if (!err || err.isOperational) {
+    return false;
+  }
+  return (
+    hasErrorLabel(err, 'TransientTransactionError') ||
+    hasErrorLabel(err, 'UnknownTransactionCommitResult') ||
+    err.code === 112 || // WriteConflict
+    err.code === 11000 || // Unique index race on (user, targetType, targetId)
+    err.codeName === 'WriteConflict'
+  );
+}
 
-  const targetDoc = await target.model
-    .findById(targetId)
-    .select('authorId isDeleted isRemovedByMod score')
-    .lean();
-  if (!targetDoc) throw new ApiError(404, `${targetType === 'post' ? 'Post' : 'Comment'} not found`);
-  if (targetDoc.isDeleted) throw new ApiError(400, 'Cannot vote on a deleted item');
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
-  let result = null;
+function toObjectId(value, label) {
+  if (value instanceof mongoose.Types.ObjectId) {
+    return value;
+  }
+  if (typeof value === 'string' && mongoose.isValidObjectId(value)) {
+    return new mongoose.Types.ObjectId(value);
+  }
+  throw new AppError(`Invalid ${label}.`, 400, 'INVALID_ID');
+}
 
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+// MongoDB returns the pre-image of the very write that claimed this key.
+// Preserve the entire document (including timestamps) on a duplicate request.
+async function writeVote(key, value, session) {
+  if (value === 0) {
+    return Vote.findOneAndDelete(key, { session }).lean();
+  }
+  return Vote.findOneAndUpdate(
+    key,
+    [{
+      $replaceWith: {
+        $cond: [
+          { $eq: ['$value', value] },
+          '$$ROOT',
+          {
+            $mergeObjects: [
+              '$$ROOT',
+              // Supply the legacy unique key on inserts only.
+              { $cond: [{ $eq: [{ $type: '$value' }, 'missing'] }, { userId: '$user' }, {}] },
+              {
+                value,
+                createdAt: { $ifNull: ['$createdAt', '$$NOW'] },
+                updatedAt: '$$NOW',
+              },
+            ],
+          },
+        ],
+      },
+    }],
+    { upsert: true, returnDocument: 'before', timestamps: false, session }
+  ).lean();
+}
+
+async function castVote({ userId, targetType, targetId, value }) {
+  if (!VALID_TARGET_TYPES.has(targetType)) {
+    throw new AppError('targetType must be "Post" or "Comment".', 400, 'INVALID_TARGET_TYPE');
+  }
+
+  if (typeof value !== 'number' || !Number.isInteger(value) || !VALID_VOTE_VALUES.has(value)) {
+    throw new AppError('value must be the integer -1, 0, or 1.', 400, 'INVALID_VOTE_VALUE');
+  }
+
+  const userObjectId = toObjectId(userId, 'userId');
+  const targetObjectId = toObjectId(targetId, 'targetId');
+
+  const TargetModel = targetType === 'Post' ? Post : Comment;
+  const karmaField = targetType === 'Post' ? 'postKarma' : 'commentKarma';
+
+  const txOptions = {
+    readPreference: 'primary',
+    readConcern: { level: 'snapshot' },
+    writeConcern: { w: 'majority' },
+  };
+
+  for (let attempt = 0; attempt < MAX_TXN_RETRIES; attempt += 1) {
     const session = await mongoose.startSession();
     try {
-      result = await session.withTransaction(
-        async () => {
-          const existing = await Vote.findOne({ userId, targetId, targetType }).session(session);
-          const previous = existing?.value ?? 0;
-          // Requesting the same value again toggles the vote off, exactly like value 0.
-          const removing = value === 0 || previous === value;
-          const delta = voteDelta(previous, value);
+      return await session.withTransaction(async () => {
+        // 1. Read target inside the snapshot transaction
+        const selectFields =
+          targetType === 'Post'
+            ? '_id author community score voteVersion status createdAt hotScore'
+            : '_id author post score voteVersion status createdAt';
+        const target = await TargetModel.findById(targetObjectId)
+          .select(selectFields)
+          .session(session);
 
-          if (delta === 0) {
-            return { score: targetDoc.score ?? 0, userVote: 0, delta: 0 };
-          }
+        if (!target) {
+          throw new AppError(`${targetType} not found.`, 404, 'TARGET_NOT_FOUND');
+        }
 
-          if (removing) {
-            await Vote.deleteOne({ _id: existing._id }, { session });
-          } else if (previous === 0) {
-            await Vote.create([{ userId, targetId, targetType, value }], { session });
-          } else {
-            await Vote.updateOne({ _id: existing._id }, { $set: { value } }, { session });
-          }
-
-          const updated = await target.model.findOneAndUpdate(
-            { _id: targetId, isDeleted: false },
-            { $inc: { score: delta } },
-            { new: true, session, projection: { score: 1, authorId: 1 } },
+        if (target.status !== 'active') {
+          throw new AppError(
+            `Cannot vote on a ${target.status} ${targetType.toLowerCase()}.`,
+            409,
+            'TARGET_INACTIVE'
           );
-          if (!updated) throw new ApiError(404, 'Vote target disappeared');
+        }
 
-          if (targetDoc.authorId) {
-            await User.updateOne(
-              { _id: targetDoc.authorId },
-              { $inc: { [target.karmaField]: delta } },
-              { session },
+        // 1b. Block voting by users banned from the target's community
+        let communityId = targetType === 'Post' ? target.community : null;
+        if (targetType === 'Comment' && target.post) {
+          const parentPost = await Post.findById(target.post)
+            .select('community')
+            .session(session);
+          communityId = parentPost ? parentPost.community : null;
+        }
+        if (communityId) {
+          const community = await Community.findById(communityId)
+            .select('bannedUsers')
+            .session(session);
+          if (
+            community &&
+            Array.isArray(community.bannedUsers) &&
+            community.bannedUsers.some((id) => String(id) === userObjectId.toString())
+          ) {
+            throw new AppError(
+              'You are banned from voting in this community.',
+              403,
+              'BANNED_FROM_COMMUNITY'
             );
           }
+        }
 
-          return { score: updated.score, userVote: removing ? 0 : value, delta };
-        },
-        { readConcern: { level: 'snapshot' }, writeConcern: { w: 'majority' } },
-      );
-      break;
-    } catch (error) {
-      if (error instanceof ApiError || !isTransient(error) || attempt === MAX_ATTEMPTS) {
-        throw error;
+        const key = { user: userObjectId, targetType, targetId: targetObjectId };
+        const previous = await writeVote(key, value, session);
+        const transition = computeVoteTransition(previous?.value ?? 0, value);
+
+        let updatedScore = target.score || 0;
+        let voteVersion = target.voteVersion || 0;
+        let updatedHotScore = targetType === 'Post' ? (target.hotScore || 0) : undefined;
+
+        if (transition.delta !== 0) {
+          // A concurrent target write invalidates this snapshot and retries the
+          // entire transaction, including the previous vote and hot score.
+          const update = { $inc: { score: transition.delta, voteVersion: 1 } };
+          if (targetType === 'Post') {
+            updatedHotScore = computeHotScore(updatedScore + transition.delta, target.createdAt);
+            update.$set = { hotScore: updatedHotScore };
+          }
+          const updatedTarget = await TargetModel.findByIdAndUpdate(targetObjectId, update, {
+            new: true, session, select: 'score voteVersion',
+          });
+          updatedScore = updatedTarget.score;
+          voteVersion = updatedTarget.voteVersion;
+
+          if (target.author) {
+            await User.updateOne(
+              { _id: target.author },
+              { $inc: { [karmaField]: transition.delta } },
+              { session }
+            );
+          }
+        }
+
+        return {
+          targetType,
+          targetId: targetObjectId.toString(),
+          score: updatedScore,
+          voteVersion,
+          userVote: transition.nextValue,
+          prevValue: transition.prevValue,
+          delta: transition.delta,
+          ...(targetType === 'Post' ? { hotScore: updatedHotScore } : {}),
+        };
+      }, txOptions);
+    } catch (err) {
+      // The driver retries commit. Replaying an ambiguous transaction could
+      // overwrite a later selection from another tab.
+      if (hasErrorLabel(err, 'UnknownTransactionCommitResult')) {
+        throw new AppError('Vote outcome is uncertain. Refresh to verify.', 503, 'VOTE_COMMIT_UNKNOWN');
       }
-      await sleep(15 + Math.floor(Math.random() * 35));
+      if (!isRetryableVoteError(err)) throw err;
+      if (attempt < MAX_TXN_RETRIES - 1) {
+        await sleep(15 * (attempt + 1) + Math.floor(Math.random() * 25));
+      }
     } finally {
       await session.endSession();
     }
   }
 
-  return result;
+  throw new AppError('Could not record vote due to concurrent updates. Please retry.', 409, 'VOTE_CONFLICT');
 }
 
-/** Fetch the current user's votes for a page of targets. */
-export async function getUserVoteMap(userId, targetType, targetIds) {
-  if (!userId || !targetIds.length) return new Map();
-  const votes = await Vote.find({
-    userId,
-    targetType,
-    targetId: { $in: targetIds },
-  }).lean();
-  return new Map(votes.map((vote) => [String(vote.targetId), vote.value]));
-}
-
-export async function getUserVotesForTargets(userId, targetType, targetIds) {
-  return getUserVoteMap(userId, targetType, targetIds);
-}
+module.exports = {
+  MAX_TXN_RETRIES,
+  computeVoteTransition,
+  isRetryableVoteError,
+  castVote,
+};

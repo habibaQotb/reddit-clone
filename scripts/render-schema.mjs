@@ -1,263 +1,300 @@
-/**
- * Renders docs/database-schema.svg from the collection definitions below.
- * No external dependencies: keeps Deliverable 2 reproducible without Graphviz.
- *   npm run schema:svg
- */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const here = path.dirname(fileURLToPath(import.meta.url));
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const outPath = path.resolve(__dirname, '../docs/database-schema.svg');
 
-const COLORS = {
-  bg: '#F6F7F8',
-  card: '#FFFFFF',
-  border: '#E2E7E9',
-  header: '#FF4500',
-  ink: '#0F1A1C',
-  muted: '#5C6C74',
-  pk: '#FFB000',
-  uk: '#46D160',
-  fk: '#7193FF',
-};
+const WIDTH = 1480;
+const HEIGHT = 1040;
 
-const columns = [
-  [
-    {
-      name: 'users',
-      rows: [
-        ['_id', 'PK'],
-        ['username', 'UK'],
-        ['email', 'UK'],
-        ['passwordHash', ''],
-        ['displayName', ''],
-        ['bio', ''],
-        ['avatarUrl / bannerUrl', ''],
-        ['postKarma / commentKarma', ''],
-        ['savedPosts[]', 'FK', 'posts'],
-        ['createdAt', ''],
-      ],
-    },
-    {
-      name: 'communities',
-      rows: [
-        ['_id', 'PK'],
-        ['name', 'UK'],
-        ['title / description', ''],
-        ['iconUrl / bannerUrl', ''],
-        ['creatorId', 'FK', 'users'],
-        ['moderators[]', 'FK', 'users'],
-        ['rules[] / flairs[]', ''],
-        ['bannedUsers[]', 'FK', 'users'],
-        ['memberCount', ''],
-        ['createdAt', ''],
-      ],
-    },
-    {
-      name: 'memberships',
-      rows: [
-        ['_id', 'PK'],
-        ['userId', 'FK', 'users'],
-        ['communityId', 'FK', 'communities'],
-        ['joinedAt', ''],
-      ],
-    },
-  ],
-  [
-    {
-      name: 'posts',
-      rows: [
-        ['_id', 'PK'],
-        ['title / type', ''],
-        ['body / mediaUrl / linkUrl', ''],
-        ['flair', ''],
-        ['authorId', 'FK', 'users'],
-        ['communityId', 'FK', 'communities'],
-        ['score', ''],
-        ['commentCount', ''],
-        ['aiSummary', ''],
-        ['threadSummary', ''],
-        ['isDeleted / isRemovedByMod', ''],
-        ['createdAt', ''],
-      ],
-    },
-    {
-      name: 'comments',
-      rows: [
-        ['_id', 'PK'],
-        ['postId', 'FK', 'posts'],
-        ['authorId', 'FK', 'users'],
-        ['parentCommentId', 'FK', 'comments'],
-        ['ancestors[]', ''],
-        ['depth', ''],
-        ['body / score', ''],
-        ['isDeleted / isRemovedByMod', ''],
-        ['createdAt', ''],
-      ],
-    },
-    {
-      name: 'votes',
-      rows: [
-        ['_id', 'PK'],
-        ['userId', 'FK', 'users'],
-        ['targetId', 'FK', 'posts / comments'],
-        ['targetType', ''],
-        ['value  +1 | -1', ''],
-        ['updatedAt', ''],
-      ],
-    },
-  ],
-  [
-    {
-      name: 'conversations',
-      rows: [
-        ['_id', 'PK'],
-        ['participants[]', 'FK', 'users'],
-        ['isGroup / title', ''],
-        ['dmKey', 'UK'],
-        ['lastMessage', ''],
-        ['lastRead[]', ''],
-        ['updatedAt', ''],
-      ],
-    },
-    {
-      name: 'messages',
-      rows: [
-        ['_id', 'PK'],
-        ['conversationId', 'FK', 'conversations'],
-        ['senderId', 'FK', 'users'],
-        ['content', ''],
-        ['readBy[]', 'FK', 'users'],
-        ['createdAt', ''],
-      ],
-    },
-    {
-      name: 'notifications',
-      rows: [
-        ['_id', 'PK'],
-        ['recipientId', 'FK', 'users'],
-        ['actorId', 'FK', 'users'],
-        ['type', ''],
-        ['message / link', ''],
-        ['isRead', ''],
-        ['createdAt', ''],
-      ],
-    },
-    {
-      name: 'reports',
-      rows: [
-        ['_id', 'PK'],
-        ['reporterId', 'FK', 'users'],
-        ['targetId', 'FK', 'posts / comments'],
-        ['targetType', ''],
-        ['communityId', 'FK', 'communities'],
-        ['reason / status', ''],
-        ['createdAt', ''],
-      ],
-    },
-  ],
+const tables = [
+  {
+    id: 'User',
+    title: 'users',
+    color: '#D93900',
+    x: 40,
+    y: 90,
+    w: 290,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['UK', 'usernameLower', 'String (idx)'],
+      ['UK', 'email', 'String (idx)'],
+      ['', 'passwordHash', 'String (select:false)'],
+      ['', 'refreshTokenVersion', 'Number (select:false)'],
+      ['', 'displayName / bio', 'String'],
+      ['FK', 'avatarFileId', 'ObjectId -> media'],
+      ['FK', 'savedPosts[]', 'ObjectId -> Post'],
+      ['', 'postKarma / commentKarma', 'Number (atomic)'],
+    ],
+  },
+  {
+    id: 'Community',
+    title: 'communities',
+    color: '#0045AC',
+    x: 400,
+    y: 90,
+    w: 290,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['UK', 'nameLower', 'String (idx)'],
+      ['', 'description', 'String'],
+      ['FK', 'iconFileId / bannerFileId', 'ObjectId -> media'],
+      ['FK', 'creator', 'ObjectId -> User'],
+      ['FK', 'moderators[]', 'ObjectId -> User'],
+      ['FK', 'bannedUsers[]', 'ObjectId -> User'],
+      ['', 'rules[] / flairs[]', 'SubDoc arrays'],
+      ['', 'memberCount', 'Number (txn-safe)'],
+    ],
+  },
+  {
+    id: 'CommunityMember',
+    title: 'communitymembers',
+    color: '#0284C7',
+    x: 400,
+    y: 380,
+    w: 290,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['FK', 'community', 'ObjectId -> Community'],
+      ['FK', 'user', 'ObjectId -> User'],
+      ['', 'joinedAt', 'Date'],
+      ['UK', '{ community, user }', 'Unique compound idx'],
+    ],
+  },
+  {
+    id: 'Post',
+    title: 'posts',
+    color: '#0A7A5A',
+    x: 760,
+    y: 90,
+    w: 320,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['FK', 'community', 'ObjectId -> Community'],
+      ['FK', 'author', 'ObjectId -> User'],
+      ['', 'title / body', 'String (Markdown)'],
+      ['', 'type', 'text | image | link'],
+      ['FK', 'imageFileId / linkUrl', 'media | http(s) URL'],
+      ['', 'flair', '{ text, color }'],
+      ['', 'score / hotScore', 'Number (indexed)'],
+      ['', 'commentCount / status', 'active | removed'],
+      ['', 'aiSummary + Hash + Provider', 'Cached SHA-256'],
+      ['', 'aiThreadSummary + Hash', 'Thread TL;DR cache'],
+    ],
+  },
+  {
+    id: 'Comment',
+    title: 'comments',
+    color: '#0F766E',
+    x: 1140,
+    y: 90,
+    w: 300,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['FK', 'post', 'ObjectId -> Post'],
+      ['FK', 'author', 'ObjectId -> User'],
+      ['FK', 'parentComment', 'ObjectId -> Comment | null'],
+      ['', 'depth', 'Number (0..12)'],
+      ['', 'body', 'String (Markdown)'],
+      ['', 'score / status', 'active|deleted|removed'],
+      ['FK', 'removedBy', 'ObjectId -> User | null'],
+    ],
+  },
+  {
+    id: 'Vote',
+    title: 'votes',
+    color: '#B45309',
+    x: 1140,
+    y: 380,
+    w: 300,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['FK', 'user', 'ObjectId -> User'],
+      ['', 'targetType', 'Post | Comment'],
+      ['FK', 'targetId', 'ObjectId (poly FK)'],
+      ['', 'value', '1 | -1'],
+      ['UK', '{user, targetType, targetId}', 'Unique ACID idx'],
+    ],
+  },
+  {
+    id: 'Report',
+    title: 'reports',
+    color: '#BE123C',
+    x: 760,
+    y: 445,
+    w: 320,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['FK', 'community', 'ObjectId -> Community'],
+      ['FK', 'reporter / resolvedBy', 'ObjectId -> User'],
+      ['', 'targetType / targetId', 'Post | Comment'],
+      ['', 'reason', 'String (3..500)'],
+      ['', 'status', 'open|resolved|dismissed'],
+      ['', 'resolutionAction', 'String | null'],
+      ['', 'aiAssistCache', 'Advisory JSON'],
+    ],
+  },
+  {
+    id: 'Conversation',
+    title: 'conversations',
+    color: '#6D28D9',
+    x: 40,
+    y: 455,
+    w: 290,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['FK', 'participants[]', 'ObjectId[] -> User'],
+      ['', 'isGroup / name', 'Boolean / String (<=80)'],
+      ['FK', 'createdBy', 'ObjectId -> User | null'],
+      ['UK', 'participantsKey', 'Partial unique (DM)'],
+      ['', 'lastMessageText / At', 'String / Date'],
+      ['', 'unreadCounts', 'Map<userId, Number>'],
+    ],
+  },
+  {
+    id: 'Message',
+    title: 'messages',
+    color: '#7C3AED',
+    x: 40,
+    y: 740,
+    w: 290,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['FK', 'conversation', 'ObjectId -> Conversation'],
+      ['FK', 'sender', 'ObjectId -> User'],
+      ['', 'body', 'String (1..2000)'],
+      ['FK', 'readBy[]', 'ObjectId[] -> User'],
+      ['', 'createdAt', 'Indexed (-1)'],
+    ],
+  },
+  {
+    id: 'Notification',
+    title: 'notifications',
+    color: '#4F46E5',
+    x: 400,
+    y: 710,
+    w: 290,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['FK', 'recipient / actor', 'ObjectId -> User'],
+      ['', 'type', 'reply|comment|chat|mod'],
+      ['', 'title / body / link', 'String (safe path)'],
+      ['FK', 'post / comment / conv', 'Optional refs'],
+      ['', 'read', 'Boolean (indexed)'],
+    ],
+  },
+  {
+    id: 'GridFS',
+    title: 'media.files / media.chunks (GridFS)',
+    color: '#334155',
+    x: 760,
+    y: 745,
+    w: 360,
+    fields: [
+      ['PK', '_id', 'ObjectId'],
+      ['', 'filename / length', 'max 5 MB'],
+      ['', 'contentType', 'PNG | JPEG | WEBP | GIF'],
+      ['', 'metadata', '{ kind, owner, seedKey }'],
+      ['', 'Security', 'Magic-byte + nosniff + sandbox'],
+    ],
+  },
 ];
 
-const WIDTH = 1360;
-const HEIGHT = 1140;
-const CARD_W = 400;
-const HEADER_H = 34;
-const ROW_H = 20;
-const PAD = 14;
-const COL_X = [40, 480, 920];
-const START_Y = 104;
-const GAP = 26;
-
-const escape = (value) =>
-  String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-const badgeColor = (badge) => COLORS[badge.toLowerCase()] || COLORS.muted;
-
-let body = '';
-
-columns.forEach((tables, columnIndex) => {
-  let y = START_Y;
-  for (const table of tables) {
-    const height = HEADER_H + table.rows.length * ROW_H + PAD;
-    const x = COL_X[columnIndex];
-
-    body += `<g>
-  <rect x="${x}" y="${y}" width="${CARD_W}" height="${height}" rx="10" fill="${COLORS.card}" stroke="${COLORS.border}" />
-  <path d="M ${x} ${y + HEADER_H} L ${x} ${y + 10} Q ${x} ${y} ${x + 10} ${y} L ${x + CARD_W - 10} ${y} Q ${x + CARD_W} ${y} ${x + CARD_W} ${y + 10} L ${x + CARD_W} ${y + HEADER_H} Z" fill="${COLORS.header}" />
-  <text x="${x + PAD}" y="${y + 22}" font-size="14" font-weight="700" fill="#FFFFFF">${escape(table.name)}</text>
-  <text x="${x + CARD_W - PAD}" y="${y + 22}" font-size="10" text-anchor="end" fill="#FFFFFF" opacity="0.85">collection</text>
-`;
-
-    table.rows.forEach(([field, badge, reference], index) => {
-      const rowY = y + HEADER_H + (index + 1) * ROW_H - 5;
-      body += `  <text x="${x + PAD}" y="${rowY}" font-size="11.5" fill="${COLORS.ink}">${escape(field)}</text>\n`;
-      if (reference) {
-        body += `  <text x="${x + CARD_W - PAD}" y="${rowY}" font-size="10" text-anchor="end" fill="${COLORS.muted}">→ ${escape(reference)}</text>\n`;
-      }
-      if (badge) {
-        const bx = x + CARD_W - PAD - (reference ? 96 : 0) - 24;
-        body += `  <rect x="${bx}" y="${rowY - 10}" width="22" height="13" rx="4" fill="${badgeColor(badge)}" opacity="0.18" />\n`;
-        body += `  <text x="${bx + 11}" y="${rowY}" font-size="8.5" font-weight="700" text-anchor="middle" fill="${badgeColor(badge)}">${escape(badge)}</text>\n`;
-      }
-    });
-
-    if (table.name === 'votes') {
-      body += `  <text x="${x + PAD}" y="${y + height - 8}" font-size="9.5" fill="${COLORS.header}">unique index (userId, targetId, targetType)</text>\n`;
-    }
-    if (table.name === 'memberships') {
-      body += `  <text x="${x + PAD}" y="${y + height - 8}" font-size="9.5" fill="${COLORS.header}">unique index (userId, communityId)</text>\n`;
-    }
-
-    body += '</g>\n';
-    y += height + GAP;
-  }
-});
-
-const relationships = [
-  'users 1 ── N posts.authorId',
-  'users 1 ── N comments.authorId',
-  'users 1 ── N votes.userId (unique per target)',
-  'users 1 ── N memberships · communities 1 ── N memberships',
-  'communities 1 ── N posts.communityId',
-  'posts 1 ── N comments.postId',
-  'comments 1 ── N comments.parentCommentId',
-  'posts / comments 1 ── N votes (polymorphic targetId)',
-  'conversations 1 ── N messages.conversationId',
-  'communities 1 ── N reports · reports unique per reporter+target',
+const edges = [
+  ['M 330 165 L 400 165', 'creates / mods'],
+  ['M 330 220 C 365 220 365 445 400 445', 'joins'],
+  ['M 545 335 L 545 380', 'has'],
+  ['M 690 165 L 760 165', 'contains'],
+  ['M 1080 165 L 1140 165', 'has'],
+  ['M 1080 245 C 1110 245 1110 475 1140 475', 'votes'],
+  ['M 1290 330 L 1290 380', 'votes'],
+  ['M 920 390 L 920 445', 'reported'],
+  ['M 185 350 L 185 455', 'participates'],
+  ['M 185 670 L 185 740', 'contains'],
+  ['M 330 580 C 365 580 365 790 400 790', 'emits'],
+  ['M 920 695 L 920 745', 'streams'],
 ];
 
-const footer = relationships
-  .map((line, index) => {
-    const column = index % 2;
-    const row = Math.floor(index / 2);
-    const x = 48 + column * 660;
-    const y = 996 + row * 22;
-    return `<text x="${x}" y="${y}" font-size="12" fill="${COLORS.muted}">• ${escape(line)}</text>`;
-  })
-  .join('\n');
+function escapeXml(str) {
+  return String(str)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function renderTable(t) {
+  const rowH = 26;
+  const headerH = 34;
+  const h = headerH + t.fields.length * rowH + 10;
+  const rows = t.fields
+    .map(([badge, name, type], idx) => {
+      const ry = t.y + headerH + 18 + idx * rowH;
+      const badgeColor =
+        badge === 'PK'
+          ? '#D93900'
+          : badge === 'UK'
+            ? '#B45309'
+            : badge === 'FK'
+              ? '#0284C7'
+              : '#64748B';
+      return `
+    <g>
+      ${badge ? `<rect x="${t.x + 10}" y="${ry - 12}" width="24" height="16" rx="4" fill="${badgeColor}" opacity="0.16"/><text x="${t.x + 22}" y="${ry}" text-anchor="middle" font-size="9.5" font-weight="700" fill="${badgeColor}">${escapeXml(badge)}</text>` : ''}
+      <text x="${t.x + 42}" y="${ry}" font-size="11.5" font-weight="600" fill="#111827">${escapeXml(name)}</text>
+      <text x="${t.x + t.w - 10}" y="${ry}" text-anchor="end" font-size="10.5" fill="#475569">${escapeXml(type)}</text>
+    </g>`;
+    })
+    .join('\n');
+
+  return `
+  <g filter="url(#cardShadow)">
+    <rect x="${t.x}" y="${t.y}" width="${t.w}" height="${h}" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+    <path d="M ${t.x} ${t.y + 12} Q ${t.x} ${t.y} ${t.x + 12} ${t.y} L ${t.x + t.w - 12} ${t.y} Q ${t.x + t.w} ${t.y} ${t.x + t.w} ${t.y + 12} L ${t.x + t.w} ${t.y + headerH} L ${t.x} ${t.y + headerH} Z" fill="${t.color}"/>
+    <text x="${t.x + 14}" y="${t.y + 22}" font-size="13" font-weight="700" fill="#FFFFFF">${escapeXml(t.title)}</text>
+    ${rows}
+  </g>`;
+}
 
 const svg = `<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" font-family="IBM Plex Sans, Helvetica, Arial, sans-serif">
-  <rect width="${WIDTH}" height="${HEIGHT}" fill="${COLORS.bg}" />
-  <text x="40" y="52" font-size="24" font-weight="700" fill="${COLORS.ink}">Threadit — MongoDB document schema</text>
-  <text x="40" y="74" font-size="12" fill="${COLORS.muted}">Fall 2026 Web Development project · 10 collections · votes are stored separately to enforce one active vote per user per target</text>
-  <g transform="translate(1000, 30)">
-    <rect x="0" y="0" width="26" height="14" rx="4" fill="${COLORS.pk}" opacity="0.18" />
-    <text x="13" y="11" font-size="9" font-weight="700" text-anchor="middle" fill="${COLORS.pk}">PK</text>
-    <text x="34" y="11" font-size="11" fill="${COLORS.muted}">primary key</text>
-    <rect x="120" y="0" width="26" height="14" rx="4" fill="${COLORS.uk}" opacity="0.18" />
-    <text x="133" y="11" font-size="9" font-weight="700" text-anchor="middle" fill="${COLORS.uk}">UK</text>
-    <text x="154" y="11" font-size="11" fill="${COLORS.muted}">unique</text>
-    <rect x="220" y="0" width="26" height="14" rx="4" fill="${COLORS.fk}" opacity="0.18" />
-    <text x="233" y="11" font-size="9" font-weight="700" text-anchor="middle" fill="${COLORS.fk}">FK</text>
-    <text x="254" y="11" font-size="11" fill="${COLORS.muted}">reference</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HEIGHT}" width="${WIDTH}" height="${HEIGHT}" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif">
+  <defs>
+    <filter id="cardShadow" x="-8%" y="-8%" width="116%" height="118%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0F172A" flood-opacity="0.08"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748B"/>
+    </marker>
+  </defs>
+
+  <rect width="${WIDTH}" height="${HEIGHT}" fill="#F8FAFC"/>
+  <rect x="40" y="20" width="1400" height="52" rx="12" fill="#0F172A"/>
+  <text x="64" y="52" font-size="20" font-weight="800" fill="#FFFFFF">Anti Reddit Clone — MongoDB / Mongoose Schema (10 Collections + GridFS)</text>
+  <text x="1416" y="51" text-anchor="end" font-size="12" fill="#94A3B8">ACID Snapshot Voting • HttpOnly Refresh Rotation • Group Chat • Reports &amp; Notifications</text>
+
+  <g stroke="#64748B" stroke-width="1.6" fill="none" stroke-dasharray="5 3" marker-end="url(#arrow)">
+    ${edges.map(([d]) => `<path d="${d}"/>`).join('\n    ')}
   </g>
-  <line x1="40" y1="968" x2="1320" y2="968" stroke="${COLORS.border}" />
-  <text x="40" y="984" font-size="12" font-weight="700" fill="${COLORS.ink}">Relationships &amp; constraints</text>
-  ${footer}
+
+  ${tables.map(renderTable).join('\n')}
+
+  <g>
+    <rect x="1140" y="745" width="300" height="175" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" filter="url(#cardShadow)"/>
+    <rect x="1140" y="745" width="300" height="32" rx="12" fill="#1E293B"/>
+    <text x="1156" y="766" font-size="12.5" font-weight="700" fill="#FFFFFF">Legend &amp; ACID Invariants</text>
+    <text x="1156" y="798" font-size="11" fill="#334155"><tspan font-weight="700" fill="#D93900">PK</tspan> Primary Key   <tspan font-weight="700" fill="#B45309">UK</tspan> Unique Index   <tspan font-weight="700" fill="#0284C7">FK</tspan> Reference</text>
+    <text x="1156" y="824" font-size="11" fill="#334155">1. Vote count per (user, target) &lt;= 1</text>
+    <text x="1156" y="846" font-size="11" fill="#334155">2. target.score === SUM(Vote.value)</text>
+    <text x="1156" y="868" font-size="11" fill="#334155">3. memberCount === count(Memberships)</text>
+    <text x="1156" y="890" font-size="11" fill="#334155">4. Group chats omit participantsKey</text>
+  </g>
+
+  <text x="740" y="1014" text-anchor="middle" font-size="11" fill="#64748B">Generated automatically via npm run schema:svg (scripts/render-schema.mjs)</text>
 </svg>
 `;
 
-const output = path.resolve(here, '../docs/database-schema.svg');
-fs.writeFileSync(output, svg);
-console.log('Wrote', output);
+fs.mkdirSync(path.dirname(outPath), { recursive: true });
+fs.writeFileSync(outPath, svg.replace(/[ \t]+$/gm, ''), 'utf8');
+console.log(`[schema:svg] Wrote ${outPath} (${Buffer.byteLength(svg, 'utf8')} bytes)`);

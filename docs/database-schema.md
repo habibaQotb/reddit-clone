@@ -1,198 +1,218 @@
-# Database Schema Diagram (Deliverable 2)
+# Database Schema & Indexing Specification
 
-MongoDB document model for **Threadit**. Every collection uses ObjectId primary keys. The `votes` collection is separate from posts/comments on purpose: a unique compound index is the storage-level guarantee behind the “one vote per user per target” rule.
+Anti Reddit Clone uses **MongoDB** (Atlas replica set in production, `docker-compose.yml` `rs0` locally, and `MongoMemoryReplSet` in automated tests) with **Mongoose 8** ODM and **GridFS** (`media` bucket) for durable binary image storage.
 
-![Threadit MongoDB schema](database-schema.svg)
+![Anti Reddit Clone Database Schema](./database-schema.svg)
 
-> The SVG above is generated from `scripts/render-schema.mjs` with `npm run schema:svg`; the Mermaid source below renders directly on GitHub.
+*(Regenerate anytime via `npm.cmd run schema:svg` using [`scripts/render-schema.mjs`](../scripts/render-schema.mjs).)*
 
-## ERD (Mermaid)
+---
+
+## Entity-Relationship Diagram (Mermaid)
 
 ```mermaid
 erDiagram
-    USERS ||--o{ POSTS : authors
-    USERS ||--o{ COMMENTS : authors
-    USERS ||--o{ MEMBERSHIPS : joins
-    USERS ||--o{ VOTES : casts
-    USERS ||--o{ NOTIFICATIONS : receives
-    USERS ||--o{ MESSAGES : sends
-    COMMUNITIES ||--o{ MEMBERSHIPS : has
-    COMMUNITIES ||--o{ POSTS : contains
-    COMMUNITIES ||--o{ REPORTS : receives
-    POSTS ||--o{ COMMENTS : contains
-    POSTS ||--o{ VOTES : "target (polymorphic)"
-    COMMENTS ||--o{ COMMENTS : "parent of"
-    COMMENTS ||--o{ VOTES : "target (polymorphic)"
-    CONVERSATIONS ||--o{ MESSAGES : contains
-    USERS }o--o{ CONVERSATIONS : participates
+  USER ||--o{ COMMUNITY : creates
+  USER ||--o{ COMMUNITY_MEMBER : joins
+  COMMUNITY ||--o{ COMMUNITY_MEMBER : has_members
+  COMMUNITY ||--o{ POST : contains
+  USER ||--o{ POST : authors
+  POST ||--o{ COMMENT : has
+  USER ||--o{ COMMENT : authors
+  COMMENT ||--o{ COMMENT : parent_of
+  USER ||--o{ VOTE : casts
+  POST ||--o{ VOTE : receives
+  COMMENT ||--o{ VOTE : receives
+  COMMUNITY ||--o{ REPORT : receives
+  USER ||--o{ REPORT : files
+  USER ||--o{ NOTIFICATION : receives
+  USER ||--o{ CONVERSATION : participates_in
+  CONVERSATION ||--o{ MESSAGE : contains
+  USER ||--o{ MESSAGE : sends
+  USER o|--o| GRIDFS_MEDIA : avatarFileId
+  COMMUNITY o|--o| GRIDFS_MEDIA : iconFileId_bannerFileId
+  POST o|--o| GRIDFS_MEDIA : imageFileId
 
-    USERS {
-        ObjectId _id PK
-        string username UK "lowercase, 3-20"
-        string email UK "lowercase"
-        string passwordHash "bcrypt, select:false"
-        string displayName
-        string bio
-        string avatarUrl
-        string bannerUrl
-        int postKarma
-        int commentKarma
-        ObjectId[] savedPosts FK
-        datetime createdAt
-    }
+  USER {
+    ObjectId _id PK
+    string username "3-24 chars [a-zA-Z0-9_]"
+    string usernameLower UK "lowercase unique"
+    string email UK "lowercase unique"
+    string passwordHash "bcrypt 10 rounds, select:false"
+    number refreshTokenVersion "cookie rotation, select:false"
+    string displayName "max 60"
+    string bio "max 300"
+    ObjectId avatarFileId "ref GridFS media.files"
+    ObjectId[] savedPosts "ref Post[]"
+    number postKarma "default 0"
+    number commentKarma "default 0"
+  }
 
-    COMMUNITIES {
-        ObjectId _id PK
-        string name UK "lowercase"
-        string title
-        string description
-        string iconUrl
-        string bannerUrl
-        ObjectId creatorId FK
-        ObjectId[] moderators FK
-        object[] rules "title, description"
-        object[] flairs "label, color"
-        ObjectId[] bannedUsers FK
-        int memberCount
-        datetime createdAt
-    }
+  COMMUNITY {
+    ObjectId _id PK
+    string name "3-24 chars [a-zA-Z0-9_]"
+    string nameLower UK "lowercase unique"
+    string description "max 500"
+    ObjectId iconFileId "ref GridFS"
+    ObjectId bannerFileId "ref GridFS"
+    ObjectId creator FK "ref User"
+    ObjectId[] moderators "ref User[]"
+    ObjectId[] bannedUsers "ref User[]"
+    object[] rules "max 15 { title, description }"
+    object[] flairs "max 20 { text, color }"
+    number memberCount "default 1, txn-synced"
+  }
 
-    MEMBERSHIPS {
-        ObjectId _id PK
-        ObjectId userId FK
-        ObjectId communityId FK
-        datetime joinedAt
-    }
+  COMMUNITY_MEMBER {
+    ObjectId _id PK
+    ObjectId community FK "ref Community"
+    ObjectId user FK "ref User"
+    date joinedAt
+  }
 
-    POSTS {
-        ObjectId _id PK
-        string title
-        string type "text|link|image"
-        string body
-        string mediaUrl
-        string linkUrl
-        object flair "label, color"
-        ObjectId authorId FK
-        ObjectId communityId FK
-        int score
-        int commentCount
-        object aiSummary "text, bullets[], contentHash, source"
-        object threadSummary "consensus, counterpoints[], tone"
-        bool isEdited
-        bool isDeleted
-        bool isRemovedByMod
-        string removalReason
-        datetime createdAt
-    }
+  POST {
+    ObjectId _id PK
+    ObjectId community FK "ref Community"
+    ObjectId author FK "ref User"
+    string title "1-300 chars"
+    string type "enum: text | image | link"
+    string body "Markdown, max 40000 chars"
+    ObjectId imageFileId "ref GridFS | null"
+    string linkUrl "http/https URL | null"
+    object flair "{ text, color } | null"
+    number score "default 0"
+    number hotScore "Reddit log ranking"
+    number commentCount "active comments count"
+    string status "enum: active | removed"
+    string aiSummary "cached summary | null"
+    string aiSummaryHash "SHA-256 contentHash"
+    string aiSummaryProvider "gemini | openai | local"
+    string aiThreadSummary "cached thread digest"
+    string aiThreadSummaryHash "SHA-256 thread hash"
+    string aiThreadSummaryProvider "gemini | openai | local"
+    date editedAt "invalidates AI caches"
+  }
 
-    COMMENTS {
-        ObjectId _id PK
-        ObjectId postId FK
-        ObjectId authorId FK
-        ObjectId parentCommentId FK
-        ObjectId[] ancestors "materialised path"
-        int depth
-        string body
-        int score
-        bool isEdited
-        bool isDeleted
-        bool isRemovedByMod
-        datetime createdAt
-    }
+  COMMENT {
+    ObjectId _id PK
+    ObjectId post FK "ref Post"
+    ObjectId author FK "ref User"
+    ObjectId parentComment FK "ref Comment | null"
+    number depth "0..12"
+    string body "Markdown, max 10000 chars"
+    number score "default 0"
+    string status "enum: active | deleted | removed"
+    ObjectId removedBy FK "ref User | null"
+    date editedAt
+  }
 
-    VOTES {
-        ObjectId _id PK
-        ObjectId userId FK
-        ObjectId targetId "post or comment id"
-        string targetType "post|comment"
-        int value "+1 | -1"
-        datetime updatedAt
-    }
+  VOTE {
+    ObjectId _id PK
+    ObjectId user FK "ref User"
+    string targetType "enum: Post | Comment"
+    ObjectId targetId "ref Post or Comment"
+    number value "enum: 1 | -1"
+  }
 
-    CONVERSATIONS {
-        ObjectId _id PK
-        ObjectId[] participants FK
-        bool isGroup
-        string title
-        object lastMessage "text, senderId, createdAt"
-        string dmKey "sorted participant ids"
-        object[] lastRead "userId, at"
-        datetime updatedAt
-    }
+  REPORT {
+    ObjectId _id PK
+    ObjectId community FK "ref Community"
+    ObjectId reporter FK "ref User"
+    string targetType "enum: Post | Comment"
+    ObjectId targetId "ref Post or Comment"
+    string reason "3-500 chars"
+    string status "enum: open | resolved | dismissed"
+    ObjectId resolvedBy FK "ref User | null"
+    string resolutionAction "max 200 | null"
+    object aiAssistCache "advisory triage JSON"
+  }
 
-    MESSAGES {
-        ObjectId _id PK
-        ObjectId conversationId FK
-        ObjectId senderId FK
-        string content
-        ObjectId[] readBy FK
-        datetime createdAt
-    }
+  NOTIFICATION {
+    ObjectId _id PK
+    ObjectId recipient FK "ref User"
+    ObjectId actor FK "ref User | null"
+    string type "comment_reply | post_comment | chat_message | mod_action"
+    string title "max 160"
+    string body "max 300"
+    string link "safe relative path"
+    boolean read "default false"
+  }
 
-    NOTIFICATIONS {
-        ObjectId _id PK
-        ObjectId recipientId FK
-        ObjectId actorId FK
-        string type
-        string message
-        string link
-        bool isRead
-        datetime createdAt
-    }
+  CONVERSATION {
+    ObjectId _id PK
+    ObjectId[] participants "2 for DM, 2..20 for Group"
+    boolean isGroup "default false"
+    string name "group title, max 80"
+    ObjectId createdBy FK "ref User | null"
+    string participantsKey UK "partial unique (isGroup: false)"
+    string lastMessageText "max 2000"
+    ObjectId lastMessageSender FK "ref User | null"
+    date lastMessageAt
+    Map unreadCounts "userId -> unread integer"
+  }
 
-    REPORTS {
-        ObjectId _id PK
-        ObjectId reporterId FK
-        ObjectId targetId
-        string targetType "post|comment"
-        ObjectId communityId FK
-        string reason
-        string status "open|resolved|dismissed"
-        datetime createdAt
-    }
+  MESSAGE {
+    ObjectId _id PK
+    ObjectId conversation FK "ref Conversation"
+    ObjectId sender FK "ref User"
+    string body "1-2000 chars"
+    ObjectId[] readBy "ref User[]"
+  }
 ```
 
-## Index reference
+---
 
-| Collection | Index | Why |
-| --- | --- | --- |
-| users | `{ username: 1 } unique` | Login/profile lookup, race-safe registration |
-| users | `{ email: 1 } unique` | Login, race-safe registration |
-| users | text `username, displayName` | Profile/mention search |
-| communities | `{ name: 1 } unique` | Community URLs, race-safe creation |
-| communities | text `name, description` | Community search |
-| memberships | `{ userId: 1, communityId: 1 } unique` | One membership per user; concurrent joins |
-| posts | `{ communityId: 1, createdAt: -1 }` | Community “New” feed |
-| posts | `{ communityId: 1, score: -1 }` | Community “Top” feed |
-| posts | `{ score: -1 }`, `{ createdAt: -1 }` | Global feeds |
-| comments | `{ postId: 1, parentCommentId: 1, createdAt: 1 }` | Thread fetch/grouping |
-| comments | `{ postId: 1, ancestors: 1 }` | Materialised-path subtree reads |
-| votes | `{ userId: 1, targetId: 1, targetType: 1 } unique` | **Voting rule enforcement** |
-| votes | `{ targetId: 1, targetType: 1, value: 1 }` | Score reconciliation / audits |
-| conversations | `{ participants: 1, updatedAt: -1 }` | Chat inbox |
-| conversations | `{ dmKey: 1 }` | Reuse existing 1-on-1 thread |
-| messages | `{ conversationId: 1, createdAt: -1 }` | Paginated history |
-| notifications | `{ recipientId: 1, isRead: 1, createdAt: -1 }` | Bell unread counts |
-| reports | `{ communityId: 1, status: 1, createdAt: -1 }` | Moderator queue |
-| reports | `{ reporterId: 1, targetId: 1, targetType: 1 } unique` | One report per user/target |
+## Collection Specifications & Indexes
 
-## Invariants
+| Collection | Key Indexes | Purpose / Invariant |
+| :--- | :--- | :--- |
+| `users` | `{ usernameLower: 1 }` unique, `{ email: 1 }` unique | `passwordHash` & `refreshTokenVersion` marked `select: false` and stripped in `toJSON`/`toObject`. |
+| `communities` | `{ nameLower: 1 }` unique, `{ memberCount: -1, createdAt: -1 }` | Stores `rules[]` (≤15), `flairs[]` (≤20), `bannedUsers[]`, and txn-synced `memberCount`. |
+| `communitymembers` | `{ community: 1, user: 1 }` unique, `{ user: 1, joinedAt: -1 }` | ACID transaction-wrapped with `memberCount` on join/leave. |
+| `posts` | `{ status, hotScore: -1 }`, `{ status, score: -1, createdAt: -1 }`, `{ status, createdAt: -1 }`, `{ community, status, createdAt: -1 }`, `{ community, status, hotScore: -1 }`, `{ author, status, createdAt: -1 }` | Supports `text`, `image`, and validated `link` posts, `flair`, and SHA-256 cached post + thread AI summaries. |
+| `comments` | `{ post: 1, createdAt: 1 }`, `{ parentComment: 1 }`, `{ author, status, createdAt: -1 }` | Built into nested trees in `O(N)` with 3-color cycle detection; soft-delete preserves child replies. |
+| `votes` | `{ user: 1, targetType: 1, targetId: 1 }` unique, `{ targetType, targetId }` | Hard DB constraint: at most one vote per user per target. |
+| `reports` | `{ community: 1, status: 1, createdAt: -1 }`, `{ targetType, targetId }` | Moderator queue with human-in-the-loop AI Mod-Assist cache. |
+| `notifications` | `{ recipient: 1, read: 1, createdAt: -1 }`, `{ recipient: 1, createdAt: -1 }` | Real-time Socket.IO `notification:new` delivery + unread badge counter. |
+| `conversations` | `{ participantsKey: 1 }` **partial unique** (`{ isGroup: false }`, sparse), `{ participants: 1, lastMessageAt: -1 }` | Allows arbitrary Group Chats while guaranteeing unique 1:1 DM rooms. |
+| `messages` | `{ conversation: 1, createdAt: -1 }` | Reverse-chronological paginated thread history. |
+| `media.files` / `media.chunks` | GridFS (`bucketName: 'media'`) | Durable 5 MB image uploads with magic-byte validation, `nosniff`, and sandbox CSP. |
 
-1. **Voting rule:** at most one `votes` document per `(userId, targetId, targetType)`.
-2. **Score integrity:** `posts.score` / `comments.score` equals the sum of active vote values. Enforced by applying only exact deltas inside the same transaction as the vote write.
-3. **Karma integrity:** author `postKarma` / `commentKarma` moves by the same delta in the same transaction.
-4. **Membership count:** `communities.memberCount` changes by exactly ±1 with the corresponding membership document, inside a transaction.
-5. **Comment count:** increments atomically with comment creation (`$inc` in the same transaction).
-6. **Thread integrity:** comments are soft-deleted; parents remain as `[deleted]`/`[removed by moderator]` so replies keep their place.
+---
 
-## Transaction boundary
+## ACID Concurrency-Safe Voting & Membership Flow
 
+```mermaid
+sequenceDiagram
+  autonumber
+  participant C as Client (Concurrent Clicks)
+  participant API as POST /api/votes
+  participant VS as voteService.castVote
+  participant DB as MongoDB Replica Set
+
+  C->>API: { targetType: "Post", targetId, value: 1 | -1 | 0 }
+  API->>VS: castVote({ userId, targetType, targetId, value })
+  loop Up to 8 retries on WriteConflict / 11000 / TransientTransactionError / UnknownTransactionCommitResult
+    VS->>DB: startSession() + withTransaction(snapshot, majority)
+    DB-->>VS: Target Post/Comment (verify active status inside txn)
+    DB-->>VS: Existing Vote for (user, targetType, targetId)
+    Note over VS: computeVoteTransition(prev, requested)<br/>delta = nextValue - prevValue (-2..+2)
+    VS->>DB: Create / Update / Delete Vote document
+    alt delta !== 0
+      VS->>DB: $inc target.score by delta
+      VS->>DB: Recompute & $set Post.hotScore (if Post)
+      VS->>DB: $inc author.postKarma / commentKarma by delta
+    end
+    VS->>DB: Commit Transaction
+  end
+  VS-->>API: { targetType, targetId, score, userVote, delta, hotScore? }
+  API-->>C: 200 OK
 ```
-withTransaction(
-  votes.insertOne | updateOne | deleteOne
-  posts.findOneAndUpdate({ $inc: { score: delta } })
-  users.updateOne({ $inc: { postKarma: delta } })
-)
-```
 
-Retries: `WriteConflict` (112), `DuplicateKey` (11000), `TransientTransactionError`; 5 attempts with 15–50 ms jitter.
+### Proven Invariants (Executed in `MongoMemoryReplSet`)
+1. `Vote.countDocuments({ user, targetType, targetId }) <= 1`
+2. `target.score === SUM(Vote.value for target)`
+3. `author.postKarma === SUM(Post.score for author's posts)`
+4. `author.commentKarma === SUM(Comment.score for author's comments)`
+5. `community.memberCount === CommunityMember.countDocuments({ community })`
+6. Group chats omit `participantsKey`, avoiding duplicate-key collisions while keeping 1:1 DMs strictly unique.
