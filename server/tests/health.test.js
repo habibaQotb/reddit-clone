@@ -5,6 +5,6 @@ const { createApp } = require('../src/app');
 
 test('GET /api/health returns ok', async () => {
   const res = await request(createApp()).get('/api/health');
-  assert.equal(res.statusCode, 500);
+  assert.equal(res.statusCode, 200);
   assert.equal(res.body.status, 'ok');
 });
