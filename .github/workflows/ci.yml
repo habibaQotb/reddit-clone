@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install server dependencies
+        working-directory: server
+        run: npm ci --legacy-peer-deps
+
+      - name: Run the health test
+        working-directory: server
+        run: node --test tests/health.test.js
+
+      - name: Docker build check
+        run: docker build -t threadit .
+
+      # Lab task 1: the backend container on its own
+      - name: Run the backend container
+        run: |
+          docker run -d --name api -p 5000:5000 -e NODE_ENV=development threadit
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://localhost:5000/api/health | tee run.json
+          {
+            echo '### docker run -p 5000:5000'
+            echo '```'
+            docker ps --format 'table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}'
+            echo; echo 'GET /api/health'; cat run.json; echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          docker rm -f api
+
+      # Lab task 2: the backend and MongoDB with Docker Compose
+      - name: Run the app and MongoDB with Docker Compose
+        run: |
+          docker compose up --build -d
+          for i in $(seq 1 40); do
+            curl -fsS http://localhost:5000/api/health > compose.json && grep -q '"dbState":"connected"' compose.json && break
+            sleep 3
+          done
+          cat compose.json
+          grep -q '"dbState":"connected"' compose.json
+          {
+            echo '### docker compose up --build'
+            echo '```'
+            docker compose ps -a --format 'table {{.Service}}\t{{.Image}}\t{{.Status}}'
+            echo; echo 'GET /api/health'; cat compose.json; echo
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Show container logs
+        if: failure()
+        run: docker compose logs --no-color

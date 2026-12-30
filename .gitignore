@@ -35,6 +35,7 @@ tmp/
 #test files
 *.test.js
 !server/tests/oauth.test.js
+!server/tests/health.test.js
 
 # tools
 .tools/

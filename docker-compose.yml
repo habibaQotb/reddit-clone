@@ -38,5 +38,24 @@ services:
           print('Initialized replica set rs0.');
         }
 
+  api:
+    build: .
+    ports:
+      - "5000:5000"
+    environment:
+      PORT: 5000
+      # directConnection: the replica set is registered as localhost:27017,
+      # so connect straight to the mongo service instead of discovering members.
+      MONGO_URI: mongodb://mongo:27017/reddit_clone?directConnection=true
+      CLIENT_URL: http://localhost:5000
+      # Local-only values. Use real random secrets in any deployment.
+      JWT_SECRET: local-docker-access-secret-not-for-production
+      JWT_REFRESH_SECRET: local-docker-refresh-secret-not-for-production
+    depends_on:
+      mongo-init:
+        condition: service_completed_successfully
+    # Retries if MongoDB is still electing its primary on the first start
+    restart: on-failure
+
 volumes:
   mongo_data:

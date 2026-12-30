@@ -1,0 +1,16 @@
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+**/*.log
+.git
+.github
+.vercel
+docs
+e2e
+server/tests
+playwright-report
+test-results
+Dockerfile
+docker-compose.yml
+README.md
